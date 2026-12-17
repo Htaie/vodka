@@ -220,7 +220,7 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "2bdc31ad610f1b1252d46d5e030d7621a26129037e6a9c9a7736866b106a529d",
+        "14391c691dc39c78dbff2f5df0d3d285511844c090da1b74dd82fac5306ffce0",
     );
 }
 
@@ -326,8 +326,9 @@ fn shipped_replacements() {
     }
 }
 
-// From the published vodka-win64.zip (SHA-256
+// Based on the published vodka-win64.zip (SHA-256
 // 1409b689d96a380bb0b36298226e581eb538212732ccae8a753325f211e23760).
+// Only 34fb51b8a0312e82.compute.dxil differs for the translucent GI clear.
 const SHA256SUMS: &str = "\
 29a9b3b7e9771f6f13161212b82cc83ec6afad7132f9e17a9f675b0e4d6799e3  002e93a6cc2aa355.compute.dxil
 6966a9bf74af8a97bd952c3130005f3454dd7bbd10531dcb146c7825ef1fa9b4  002e93a6cc2aa355.compute.interface
@@ -374,7 +375,7 @@ b6278e47bf62a41455afea4ff537355986365a4b1d62f0801f4f44d2ce79db51  2dc364df5d3278
 a0b703a22cffc14320370c9734d17ebc6bd09a63d04b7aab3e5c9a555c6b1da5  32ed072b9f845048.compute.dxil
 fd77e535ebd0d5b9ff4979196d2648489921e3d2dfe803ebb327f0327de49d71  32ed072b9f845048.compute.views
 263fe8a1076c8d02e4884568126f944bfd40fb252230d5fa1d3b25fc730a74e5  34fb51b8a0312e82.compute.cbvs
-8b5727a4db0e9b16fe21ac8071394ebedeb535be5e9c587fd88509c0c946bfd8  34fb51b8a0312e82.compute.dxil
+bf7bc7e691e0194024fd8a7309f80f2add2ecbd9cb28b5ddcdd1f9e5334b6a42  34fb51b8a0312e82.compute.dxil
 588c9d502849876853d5342914ab70ed92d6b79eadc9757433ea4cc6d158b8e6  34fb51b8a0312e82.compute.srvs
 a4bf2c4862347108f0b6d3149dfb6c23be10d8b5634a5b20383949e820c53307  34fb51b8a0312e82.compute.tsrvs
 791a1e13ffb5dc1779fd1480c9444c4b10ea13feec9fbbf81265b21c74c3cdcc  34fb51b8a0312e82.compute.tuavs

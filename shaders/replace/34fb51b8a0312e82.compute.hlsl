@@ -170,6 +170,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
     uint4 cbMain32 = cbMain_d[2];
     const uint enableReproj = cbMain32.x;
     const uint packFlag     = cbMain32.w;
+    const uint packSpecFlag = cbTonemap_d[42].x;
 
     const uint camBias = srv_bias(0u);
 
@@ -187,20 +188,16 @@ void main(uint3 dtid : SV_DispatchThreadID)
 
     if (doClear)
     {
+        // Match the independent diffuse and translucent history targets below.
         if (packFlag != 0u)
-        {
-            RWTexture2D<float4> outDiffP = uavTab1_736;
-            RWTexture2D<float4> outSpecP = uavTab1_640;
-            outDiffP[pix] = 0.0f;
-            outSpecP[pix] = 0.0f;
-        }
+            uavTab1_736[pix] = 0.0f;
         else
-        {
-            RWTexture2D<float4> outDiffU = uavTab1_704;
-            RWTexture2D<float4> outSpecU = uavTab1_672;
-            outDiffU[pix] = 0.0f;
-            outSpecU[pix] = 0.0f;
-        }
+            uavTab1_704[pix] = 0.0f;
+
+        if (packSpecFlag != 0u)
+            uavTab1_640[pix] = 0.0f;
+        else
+            uavTab1_672[pix] = 0.0f;
 
         float clearDepth = asfloat(camBuf.Load(camBias + 56u));
         RWTexture2D<float4> outLinearDepth = uavTab1_512;
@@ -457,8 +454,6 @@ void main(uint3 dtid : SV_DispatchThreadID)
     outMeta[pix] = asfloat(metaWord).xxxx;
 
     // Lazily compute shared tonemap parameters and view-ray alignment only when needed.
-    uint packSpecFlag = cbTonemap_d[42].x;
-
     float tonemapScale = 0.0f;
     float viewAlign = 0.0f;
     if (hasSpec | (hasTrans & (blendFactor > 0.0f)))
