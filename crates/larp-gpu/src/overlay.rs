@@ -7,17 +7,20 @@
 //! Drawn on the host side, at the output size, after the title's frame is
 //! copied into the swap chain's buffer.
 //!
-//! A panel is opaque. It is drawn into pixels on the processor once per
+//! A panel is drawn into pixels on the processor once per
 //! change of its content, into an upload buffer of its own, and each
 //! present while it shows copies that buffer into the back buffer
 //! (`CopyTextureRegion`), on either path a picture reaches the swap chain
 //! by (`Host::present`, and frame generation's own presents). With none
 //! shown, the present reads one flag and nothing else is done; nothing runs
 //! on the recording threads. The performance panel is rasterized and
-//! uploaded by its own worker, so a present only records the copy.
+//! uploaded by its own worker. F9 blends the upload over the frame in a
+//! single draw, falling back to an opaque copy if the pipeline is unavailable.
 
 pub mod advisor;
+mod composite;
 mod font;
+mod hud;
 pub mod perf;
 
 use std::sync::{Mutex, OnceLock};
@@ -572,8 +575,9 @@ pub(crate) struct Picture {
 /// over the picture by how much of each of the picture's they cover, so
 /// text keeps its shape at a scale that is not whole; at a whole scale
 /// every pixel is covered wholly or not at all.
-fn raster(panel: &Panel, look: Look) -> Picture {
-    let p = palette();
+fn raster(panel: &Panel, look: Look, place: Place) -> Picture {
+    let performance = place == Place::Corner;
+    let p = if performance { &hud::PALETTE } else { palette() };
     let (w, h) = size(panel, &look);
     let px = |v: u32| look.px(v);
     let (width, height) = (px(w).max(1), px(h).max(1));
@@ -588,7 +592,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
             }
         }
     };
-    if look.border {
+    if look.border && !performance {
         fill(0, 0, width, one, p.border_strong);
         fill(0, height - one, width, height, p.border_strong);
         fill(0, 0, one, height, p.border_strong);
@@ -620,13 +624,20 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 // A baseline, and the bars standing on it in slots of three
                 // (two of bar, one of gap) before scaling.
                 let (left, right) = (look.margin, w - look.margin);
-                let base = y + rh - 1;
-                fill(px(left), px(base), px(right), y1, p.border);
+                let base = y + rh - if performance { 5 } else { 1 };
+                if performance {
+                    for offset in [12, 24] {
+                        let at = px(base - offset);
+                        fill(px(left), at, px(right), at + one, p.border);
+                    }
+                }
+                fill(px(left), px(base), px(right), px(base) + one, p.border);
                 let shown = bars.len().min(((right - left) / 3) as usize);
                 let mut x = right - shown as u32 * 3;
                 for &(tall, tone_of) in &bars[bars.len() - shown..] {
-                    let bar = (u32::from(tall) * (rh - 2) / 255).max(u32::from(tall > 0));
-                    fill(px(x), px(base - bar), px(x + 2), px(base), tone(tone_of));
+                    let bar = (u32::from(tall) * (rh - if performance { 10 } else { 2 }) / 255).max(u32::from(tall > 0));
+                    let colour = if performance { hud::colour(tone_of) } else { tone(tone_of) };
+                    fill(px(x), px(base - bar), px(x + 2), px(base), colour);
                     x += 3;
                 }
                 y += rh;
@@ -673,13 +684,17 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 (true, _) => (1, first + 14),
                 (false, _) => (1, first),
             };
-            texts.push((u32::from(span.column), at, big, span.text.as_str(), tone(span.tone)));
+            let ink = if performance { hud::colour(span.tone) } else { tone(span.tone) };
+            texts.push((u32::from(span.column), at, big, span.text.as_str(), ink));
         }
         y += rh;
     }
-    if look.border {
+    if look.border && !performance {
         let stripe = px(2).max(1);
         fill(one, one, width.saturating_sub(one), (one + stripe).min(height), p.accent);
+    }
+    if performance && perf::off_present() && hud::text(panel, look, width, height, &mut pixels) {
+        return Picture { width, height, pixels };
     }
     for (column, top, big, text, colour) in texts {
         for (i, c) in text.chars().enumerate() {
@@ -899,6 +914,7 @@ mod copy {
         buffer: ID3D12Resource,
         footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
         inset: u32,
+        blend: Option<&'static super::composite::Pass>,
     }
 
     /// Between the corner's panel and the output's edges, before scaling.
@@ -1061,14 +1077,17 @@ mod copy {
         };
         // SAFETY: the new mapped buffer holds pitch bytes for each row.
         unsafe { encode_with_white(picture, texel, data, pitch as usize, output.pq_white) };
-        Some(Prepared { buffer, footprint, inset })
+        let blend = output.panel_percent
+            .filter(|_| perf::off_present())
+            .and_then(|_| super::composite::Pass::for_format(&host.device, output.format, texel));
+        Some(Prepared { buffer, footprint, inset, blend })
     }
 
     pub(super) fn prepare_corner(panel: &Panel, output: Output) -> Option<Prepared> {
         let host = crate::host::host()?;
         let format = output.format;
         let look = corner_look(panel, output)?;
-        let picture = raster(panel, look);
+        let picture = raster(panel, look, Place::Corner);
         prepare(host, &picture, output, texel(format)?, look.px(CORNER_INSET))
     }
 
@@ -1128,10 +1147,9 @@ mod copy {
         place: Place,
         room: Room,
     ) -> Option<(ID3D12Resource, [u32; 4])> {
-        let Output { width, height, .. } = output;
         if place == Place::Corner && perf::off_present() {
             let ready = perf::drawn(output)?;
-            return record_prepared(list, back, width, height, place, room, &ready);
+            return record_prepared(host, list, back, output, place, room, &ready);
         }
         let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
         let d = fit_panel(&mut drawn, place, output, room, |number| changed_panel(place, number))?;
@@ -1140,11 +1158,11 @@ mod copy {
             // or its room changes. A failed upload is tried again at the
             // next present.
             let look = d.look?;
-            let picture = raster(&d.source, look);
+            let picture = raster(&d.source, look, place);
             let inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
             d.panel = Some(prepare(host, &picture, output, texel, inset)?);
         }
-        record_prepared(list, back, width, height, place, room, d.panel.as_ref()?)
+        record_prepared(host, list, back, output, place, room, d.panel.as_ref()?)
     }
 
     /// Cache the generation even when it cannot fit. Changing output or
@@ -1189,15 +1207,16 @@ mod copy {
     /// Records the copy of `panel` at `place`; the buffer copied from, and
     /// where it went: x, y, width and height.
     fn record_prepared(
+        host: &crate::host::Host,
         list: &ID3D12GraphicsCommandList,
         back: &ID3D12Resource,
-        width: u32,
-        height: u32,
+        output: Output,
         place: Place,
         room: Room,
         panel: &Prepared,
     ) -> Option<(ID3D12Resource, [u32; 4])> {
-        let Prepared { buffer, footprint, inset } = panel;
+        let Output { width, height, .. } = output;
+        let Prepared { buffer, footprint, inset, blend } = panel;
         let inset = *inset;
         let f = footprint.Footprint;
         if f.Width + inset > width || f.Height + inset > height {
@@ -1209,6 +1228,11 @@ mod copy {
             Place::Top => ((width - f.Width) / 2, inset),
             Place::Alert => alert_at(width, height, room, f.Width, f.Height, inset).map(|(_, x, y)| (x, y))?,
         };
+        if let Some(pass) = blend {
+            let rect = [x, y, f.Width, f.Height];
+            pass.record(host, list, back, buffer, rect, f.RowPitch);
+            return Some((buffer.clone(), rect));
+        }
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
             pResource: unsafe { std::mem::transmute_copy(buffer) },
@@ -1328,7 +1352,7 @@ mod copy {
             // Even 75% at 200% desktop DPI would exceed a 720p output.
             for percent in [75, 100, 200] {
                 let look = fit(1280, 720, 192, Some(percent)).unwrap();
-                let picture = raster(&panel, look);
+                let picture = raster(&panel, look, Place::Corner);
                 assert_eq!(look.scale, 0.75);
                 assert!(picture.width + 2 * look.px(CORNER_INSET) <= 1280);
                 assert!(picture.height + 2 * look.px(CORNER_INSET) <= 720);
@@ -1491,9 +1515,9 @@ mod theme_tests {
     fn small_f9_glyphs_keep_the_last_partial_column() {
         let look = Look::corner(0.5625); // 75% at 96 DPI.
         let mut panel = Panel { columns: 5, rows: vec![Row { band: Band::Plain, spans: vec![] }] };
-        let blank = raster(&panel, look);
+        let blank = raster(&panel, look, Place::Middle);
         panel.rows[0].spans.push(Span { column: 2, text: "H".into(), tone: Tone::Text });
-        let image = raster(&panel, look);
+        let image = raster(&panel, look, Place::Middle);
         let x = look.px(look.margin + 2 * CELL_W + 1) + 5;
         assert!((0..image.height).any(|y| {
             let i = (y * image.width + x) as usize;
@@ -1517,7 +1541,7 @@ mod theme_tests {
         for (width, height) in [(1280, 720), (1920, 1080), (3840, 2160), (3440, 1440)] {
             let output = (width, height);
             let s = scale(&panel, width, height);
-            let image = raster(&panel, Look::menu(s));
+            let image = raster(&panel, Look::menu(s), Place::Middle);
             let x = (MARGIN + 57 * CELL_W) * s;
             let y = (1 + TITLE_H + RULE_H + ROW_H / 2) * s;
             assert_eq!(image.pixels[(y * image.width + x) as usize], palette().fg);

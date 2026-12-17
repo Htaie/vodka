@@ -27,6 +27,7 @@ mod barriers;
 mod byteviews;
 mod cullfirst;
 pub mod nvprofile;
+mod nvml;
 mod pix;
 mod made;
 mod heaps;

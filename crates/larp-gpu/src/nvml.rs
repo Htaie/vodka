@@ -1,4 +1,4 @@
-//! Optional NVML graphics clock for the adapter running the replay.
+//! Optional NVML telemetry for the active D3D12 adapter.
 
 use std::ffi::c_void;
 use std::ptr::null_mut;
@@ -17,6 +17,8 @@ type Device = *mut c_void;
 type InitOrShutdown = unsafe extern "C" fn() -> i32;
 type Count = unsafe extern "C" fn(*mut u32) -> i32;
 type ByIndex = unsafe extern "C" fn(u32, *mut Device) -> i32;
+type PowerUsage = unsafe extern "C" fn(Device, *mut u32) -> i32;
+#[cfg(feature = "replay")]
 type ClockInfo = unsafe extern "C" fn(Device, u32, *mut u32) -> i32;
 
 struct Nvml {
@@ -36,10 +38,12 @@ impl Drop for Nvml {
     }
 }
 
-pub(super) struct Clock {
+pub(crate) struct Telemetry {
     _nvml: Nvml,
     gpu: Device,
-    read: ClockInfo,
+    power: Option<PowerUsage>,
+    #[cfg(feature = "replay")]
+    clock: Option<ClockInfo>,
 }
 
 // NVML indices and DXGI enumeration order are independent. Some Windows
@@ -66,8 +70,8 @@ fn only_nvidia(target: LUID) -> Option<bool> {
     }
 }
 
-impl Clock {
-    pub(super) fn new(device: &ID3D12Device) -> Option<Self> {
+impl Telemetry {
+    pub(crate) fn new(device: &ID3D12Device) -> Option<Self> {
         // SAFETY: the borrowed D3D12 device is live. Linked nodes share a LUID.
         let (target, nodes) = unsafe { (device.GetAdapterLuid(), device.GetNodeCount()) };
         if nodes != 1 || target == LUID::default() || !only_nvidia(target)? {
@@ -102,7 +106,9 @@ impl Clock {
         let shutdown = symbol!("nvmlShutdown", InitOrShutdown);
         let count = symbol!("nvmlDeviceGetCount_v2", Count);
         let by_index = symbol!("nvmlDeviceGetHandleByIndex_v2", ByIndex);
-        let read = symbol!("nvmlDeviceGetClockInfo", ClockInfo);
+        let power = (|| Some(symbol!("nvmlDeviceGetPowerUsage", PowerUsage)))();
+        #[cfg(feature = "replay")]
+        let clock = (|| Some(symbol!("nvmlDeviceGetClockInfo", ClockInfo)))();
 
         // SAFETY: NVML is initialized before enumeration. All outputs are writable.
         unsafe {
@@ -118,16 +124,63 @@ impl Clock {
             Some(Self {
                 _nvml: nvml,
                 gpu,
-                read,
+                power,
+                #[cfg(feature = "replay")]
+                clock,
             })
         }
     }
 
-    pub(super) fn mhz(&self) -> Option<u32> {
+    fn watts(&self) -> Option<f32> {
+        let read = self.power?;
+        let mut mw = 0;
+        // SAFETY: the session owns the live device and the output is writable.
+        let status = unsafe { read(self.gpu, &mut mw) };
+        power_watts(status, mw)
+    }
+
+    #[cfg(feature = "replay")]
+    pub(crate) fn mhz(&self) -> Option<u32> {
         const NVML_CLOCK_GRAPHICS: u32 = 0;
         let mut mhz = 0;
         // SAFETY: self keeps the library and NVML session alive for this handle.
-        let status = unsafe { (self.read)(self.gpu, NVML_CLOCK_GRAPHICS, &mut mhz) };
+        let status = unsafe { (self.clock?)(self.gpu, NVML_CLOCK_GRAPHICS, &mut mhz) };
         (status == 0 && mhz != 0).then_some(mhz)
+    }
+}
+
+fn power_watts(status: i32, mw: u32) -> Option<f32> {
+    (status == 0 && mw != 0 && mw != u32::MAX).then_some(mw as f32 * 0.001)
+}
+
+/// Only called on the panel worker. Keep the module and device on that
+/// thread, never wait on a driver query in the present path.
+pub(crate) fn worker_watts(host: &crate::host::Host) -> Option<f32> {
+    thread_local! {
+        static PROBE: std::cell::OnceCell<Option<(LUID, Telemetry)>> = const { std::cell::OnceCell::new() };
+    }
+    // SAFETY: the host owns this D3D12 device for the call.
+    let luid = unsafe { host.device.GetAdapterLuid() };
+    PROBE.with(|probe| {
+        let (id, telemetry) = probe
+            .get_or_init(|| Some((luid, Telemetry::new(&host.device)?)))
+            .as_ref()?;
+        if *id != luid {
+            return None;
+        }
+        telemetry.watts()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hud_uses_milliwatts_and_omits_unavailable_power() {
+        assert!((power_watts(0, 173_250).unwrap() - 173.25).abs() < 0.001);
+        assert_eq!(power_watts(3, 12_500), None);
+        assert_eq!(power_watts(0, 0), None);
+        assert_eq!(power_watts(0, u32::MAX), None);
     }
 }

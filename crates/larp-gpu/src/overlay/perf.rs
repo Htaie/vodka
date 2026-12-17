@@ -1,7 +1,7 @@
 //! The performance panel, in the output's top left corner
 //! ([`super::show_in_corner`]): the title's frame rate and frame time over
 //! the last second (with the rate frame generation presents at, while it
-//! runs, in brackets after the title's) and a graph of the last frames'
+//! runs, on a separate line) and a graph of the last frames'
 //! times, the same pair
 //! for the slowest hundredth and thousandth of the last minute's frames and
 //! for its longest frame, how busy the card is and what a frame copies, how
@@ -21,7 +21,7 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-/// The panel's size: off, simple (FPS, frame time, 1% low), or full.
+/// The panel's size: off, simple (frames and GPU), or full.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Size {
     Off = 0,
@@ -519,7 +519,7 @@ mod sampler {
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 if let Some(figures) = &figures {
-                    panel = Some((session, figures.panel()));
+                    panel = Some((session, figures.panel(crate::host::host())));
                 }
                 let (made_for, panel) = panel.as_ref()?;
                 if *made_for != session {
@@ -591,7 +591,7 @@ mod sampler {
         if start_worker() {
             stage(s);
         } else {
-            super::super::show_in_corner(s.panel());
+            super::super::show_in_corner(s.panel(crate::host::host()));
         }
     }
 
@@ -627,6 +627,41 @@ mod sampler {
 
     fn gb(bytes: u64) -> f64 {
         bytes as f64 / f64::from(1u32 << 30)
+    }
+
+    /// The actual host adapter, not the console adapter exposed to the title.
+    fn device_name(host: &crate::host::Host) -> Option<&'static str> {
+        static NAME: OnceLock<Option<String>> = OnceLock::new();
+        NAME.get_or_init(|| {
+            let desc = host.nr_adapter()?.Description;
+            let end = desc.iter().position(|&u| u == 0).unwrap_or(desc.len());
+            let name = String::from_utf16_lossy(&desc[..end]).trim().to_owned();
+            (!name.is_empty()).then_some(name)
+        }).as_deref()
+    }
+
+    fn headline(ms: Option<f32>, displayed: Option<f64>) -> Vec<Row> {
+        let (rate, time) = match ms.filter(|ms| *ms > 0.0 && ms.is_finite()) {
+            Some(ms) => (format!("{:.0}", 1000.0 / ms), format!("{ms:.1} ms")),
+            None => ("-".into(), "- ms".into()),
+        };
+        let unit = rate.chars().count() as u16 * 2 + 1;
+        let mut rows = vec![Row {
+            band: Band::Head,
+            spans: vec![span(0, rate, Tone::Heading), span(unit, "FPS", Tone::Dim), right(time, Tone::Value)],
+        }];
+        if let Some(rate) = displayed.filter(|r| r.is_finite()) {
+            rows.push(line("Display incl. FG", format!("{rate:.0} FPS"), Tone::Now));
+        }
+        rows
+    }
+
+    fn vram_summary(used: u64, budget: u64) -> [Row; 2] {
+        let tone = if used > budget { Tone::Fixed } else { Tone::Value };
+        let value = format!("{:.1} / {:.1} GiB", gb(used), gb(budget));
+        let part = (u128::from(used.min(budget)) * u128::from(u16::MAX) / u128::from(budget.max(1))) as u16;
+        let band = Band::Meter { parts: vec![(part, super::super::hud::colour(tone))], mark: None, thick: 4 };
+        [line("VRAM / budget", value, tone), Row { band, spans: Vec::new() }]
     }
 
     fn vram_rows(used: u64, target: Option<u64>, budget: u64) -> [Row; 2] {
@@ -721,10 +756,10 @@ mod sampler {
     }
 
     impl Sampler {
-        fn panel(&self) -> Panel {
+        fn panel(&self, host: Option<&crate::host::Host>) -> Panel {
             // The title's frames: the last second's rate, large, and its
-            // frame time; after the rate, in brackets, what the swap chain
-            // was given while frame generation runs.
+            // frame time; separately, what the swap chain was given
+            // while frame generation runs.
             let each = crate::dlssfg::generated_each();
             let xess = crate::xefg::status().map(|(_, shown_each)| shown_each);
             let shown = match (self.presents.front(), self.presents.back()) {
@@ -746,40 +781,12 @@ mod sampler {
                 (n, sum) = (n + 1, sum + ms);
             }
             let longest = self.times.iter().copied().fold(0.0f32, f32::max);
-            let mut head = Vec::new();
-            if n > 0 {
-                let rate = format!("{:.0}", n as f32 * 1000.0 / sum);
-                let mut after = rate.chars().count() as u16 * 2 + 1;
-                head.push(span(0, rate, Tone::Heading));
-                if let Some(shown) = shown {
-                    let shown = format!("({shown:.0})");
-                    let width = shown.chars().count() as u16;
-                    head.push(span(after, shown, Tone::Rgb(super::super::ok_rgb())));
-                    after += width + 1;
-                }
-                head.push(span(after, "fps", Tone::Dim));
-                head.push(right(format!("{:.1} ms", sum / n as f32), Tone::Value));
-            } else {
-                head.push(span(0, "-", Tone::Dim));
-                head.push(span(3, "fps", Tone::Dim));
-            }
-            let mut rows = vec![Row { band: Band::Head, spans: head }];
-            if let Some([rw, rh, ow, oh]) = crate::dlss::dispatch_sizes() {
-                rows.push(line("Render", format!("{rw}x{rh} > {ow}x{oh}"), Tone::Value));
+            let mut rows = headline((n > 0).then(|| sum / n as f32), shown);
+            if let Some(name) = host.and_then(device_name) {
+                rows.insert(0, line("Device", name, Tone::Heading));
             }
             let limiter = super::super::advisor::latest();
-            if Size::of(self.toggles) == Size::Simple {
-                if let Some([one, _, _]) = super::frame_lows(self.minute.iter().copied()) {
-                    rows.push(line("1% low", rate_and_time(one), Tone::Value));
-                } else {
-                    rows.push(line("1% low", "-", Tone::Dim));
-                }
-                // The simple panel stays small: only a memory problem.
-                if let Some(d) = limiter.filter(|d| d.is_memory()) {
-                    limiter_rows(&mut rows, &d);
-                }
-                return Panel { columns: COLUMNS, rows };
-            }
+            let simple = Size::of(self.toggles) == Size::Simple;
             // The frames' times, a bar each, the top of the graph the
             // longest (at least 33.3 ms, a frame at 30 fps); one more than
             // half again as long as the median is a hitch.
@@ -799,25 +806,44 @@ mod sampler {
                 band: Band::Bars(bars),
                 spans: Vec::new(),
             });
+            if let Some([rw, rh, ow, oh]) = crate::dlss::dispatch_sizes() {
+                rows.push(line("Render", format!("{rw}x{rh} > {ow}x{oh}"), Tone::Value));
+            }
             // The last minute's frames: the slowest hundredth and the
             // slowest thousandth of them, each as the mean of those
             // frames' times (at least one frame), and the longest.
             if let Some([one, tenth, longest]) = super::frame_lows(self.minute.iter().copied()) {
                 rows.push(line("1% low", rate_and_time(one), Tone::Value));
-                rows.push(line("0.1% low", rate_and_time(tenth), Tone::Value));
-                rows.push(line("longest", rate_and_time(longest), Tone::Dim));
+                if !simple {
+                    rows.push(line("0.1% low", rate_and_time(tenth), Tone::Value));
+                    rows.push(line("longest", rate_and_time(longest), Tone::Dim));
+                }
             } else {
-                for label in ["1% low", "0.1% low", "longest"] {
+                for label in ["1% low", "0.1% low", "longest"].iter().take(if simple { 1 } else { 3 }) {
                     rows.push(line(label, "-", Tone::Dim));
                 }
             }
-            if let Some(d) = limiter {
+            if let Some(d) = limiter.filter(|d| !simple || d.is_memory()) {
                 limiter_rows(&mut rows, &d);
+            }
+            // Never call a vendor driver on the synchronous fallback path.
+            if off_present() && let Some(watts) = host.and_then(crate::nvml::worker_watts) {
+                rows.push(line("GPU power", format!("{watts:.0} W"), Tone::Value));
+            }
+            let groups = host.and_then(|h| h.video_memory_groups());
+            if simple {
+                if let Some(busy) = super::gpu_busy() {
+                    rows.push(line("GPU queues", format!("{busy:.0}%"), Tone::Value));
+                }
+                if let Some([[budget, used, ..], _]) = groups.filter(|g| g[0][0] > 0) {
+                    rows.extend(vram_summary(used, budget));
+                }
+                return Panel { columns: COLUMNS, rows };
             }
             // The card's last second, from the frame line.
             let [busy, copied] = [&BUSY, &COPIED].map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
             if !busy.is_nan() {
-                rows.push(line("GPU", format!("{busy:.0}%  {copied:.0} MB/frame"), Tone::Value));
+                rows.push(line("GPU queues", format!("{busy:.0}%  {copied:.0} MB/frame"), Tone::Value));
             }
             // The processors: this process's share of all of them, and the
             // whole PC's (near 100% the PC is the limit, not the card).
@@ -838,7 +864,7 @@ mod sampler {
             // layer's pools ([`memory`]); and the PC's memory shared with
             // the card once it is used.
             rows.push(line("RAM", format!("{:.1} GB", gb(crate::host::private_resident())), Tone::Value));
-            if let Some(g) = crate::host::host().and_then(|h| h.video_memory_groups()) {
+            if let Some(g) = groups {
                 let target = crate::cardmem::figures().map(|f| f.target());
                 rows.extend(vram_rows(g[0][1], target, g[0][0]));
                 memory(&mut rows, g[0][0], g[0][1]);
@@ -924,6 +950,28 @@ mod sampler {
         use crate::framewarp::{OverlayStats, WarpState};
 
         #[test]
+        fn generation_never_changes_the_base_rate_or_frame_time() {
+            let base = headline(Some(12.5), None);
+            assert_eq!(base.len(), 1);
+            let gen_rows = headline(Some(12.5), Some(160.0));
+            assert_eq!(gen_rows[0], base[0]);
+            assert_eq!(base[0].spans[0].text, "80");
+            assert_eq!(base[0].spans[2].text, "12.5 ms");
+            assert_eq!(gen_rows[1], line("Display incl. FG", "160 FPS", Tone::Now));
+            assert_eq!(headline(None, None)[0].spans[0].text, "-");
+        }
+
+        #[test]
+        fn compact_vram_shows_the_actual_budget_and_caps_the_meter() {
+            let [value, meter] = vram_summary(10 << 30, 8 << 30);
+            assert_eq!(value, line("VRAM / budget", "10.0 / 8.0 GiB", Tone::Fixed));
+            assert!(matches!(meter.band, Band::Meter { parts, .. } if parts[0].0 == u16::MAX));
+            let [value, meter] = vram_summary(4 << 30, 8 << 30);
+            assert_eq!(value.spans[1].tone, Tone::Value);
+            assert!(matches!(meter.band, Band::Meter { parts, .. } if parts[0].0 == u16::MAX / 2));
+        }
+
+        #[test]
         fn vram_rows_distinguish_target_from_dxgi_budget() {
             let rows = vram_rows(10 << 30, Some(8 << 30), 9 << 30);
             assert_eq!(rows[0], line("VRAM", "used 10.0  target 8.0 GB", Tone::Fixed));
@@ -953,16 +1001,16 @@ mod sampler {
             s.minute.extend([10.0; 40]);
             s.minute.extend([5.0; 120]);
             s.times.extend([5.0; GRAPH]);
-            let panel = s.panel();
-            let head = &panel.rows[0].spans;
+            let panel = s.panel(None);
+            let head = &panel.rows.iter().find(|r| r.band == Band::Head).unwrap().spans;
             assert_eq!(head[0].text, "160");
             assert_eq!(head.last().unwrap().text, "6.2 ms");
 
             // At startup only the available intervals contribute.
             s.minute = VecDeque::from([20.0, 30.0]);
             s.times.clone_from(&s.minute);
-            let panel = s.panel();
-            assert_eq!(panel.rows[0].spans[0].text, "40");
+            let panel = s.panel(None);
+            assert_eq!(panel.rows.iter().find(|r| r.band == Band::Head).unwrap().spans[0].text, "40");
         }
 
         #[test]

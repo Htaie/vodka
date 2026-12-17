@@ -14,7 +14,7 @@ use windows::core::s;
 
 mod device;
 pub(crate) mod record;
-mod telemetry;
+use crate::nvml::Telemetry;
 mod wire;
 
 struct Capture {
@@ -191,7 +191,7 @@ pub fn run(path: &Path, out: &Path, shader: Option<&Path>, blocks: u32) -> Resul
     let wrong = compile(WRONG)?;
     let mut engine =
         device::Engine::new(device, pass, &[baseline, baseline, &replacement, &wrong])?;
-    let clock = telemetry::Clock::new(device);
+    let clock = Telemetry::new(device);
     let hashes = [blake3::hash(baseline), blake3::hash(&replacement)];
     let frequency = engine.frequency();
     // Use separate PSOs for the identical-code control. Never time a fallback.
@@ -231,7 +231,7 @@ pub fn run(path: &Path, out: &Path, shader: Option<&Path>, blocks: u32) -> Resul
                 let (ticks, bytes) = engine.run(variants[arm])?;
                 let mhz = clock
                     .as_ref()
-                    .and_then(telemetry::Clock::mhz)
+                    .and_then(Telemetry::mhz)
                     .map(|n| n.to_string())
                     .unwrap_or_default();
                 let (used, budget) = host
