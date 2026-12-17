@@ -11,7 +11,7 @@ const names = [
   'installUpdate', 'runRunnerAction', 'runnerBlocked', 'editRunner', 'commitRunner', 'restoreRunnerField',
   'requiredSetupFailure', 'syncRunnerControls', 'firstRunReady', 'launchProcess', 'changedSettings', 'resetOverrides',
   'resetSetting', 'resetActiveSettingsTab', 'refreshPcChecks', 'saveConfig', 'settingValue', 'reviewLauncherImport',
-  'resolvePendingImport', 'updateActionbar', 'firstRunPlayHint',
+  'resolvePendingImport', 'updateActionbar', 'firstRunPlayHint', 'renderPins', 'selectField',
 ]
 const functions = statements.filter(n => ts.isFunctionDeclaration(n) && names.includes(n.name.text))
 assert.equal(functions.length, names.length)
@@ -171,6 +171,18 @@ async function launched(s) {
   assert.equal(command, 'start_process')
   return structuredClone(args.config.linux)
 }
+
+test('the frame rate override shows the same experimental warning as the unlocked setting', () => {
+  const s = fixture()
+  s.formatChoiceLabel = String
+  s.definitions.set('frame_rate', {
+    label: 'FPS cap', description: 'Experimental above 60 FPS', choices: ['60', '120'],
+  })
+  s.config.linux.pins.frame_rate = '120'
+  const html = s.renderPins()
+  assert.match(html, /Experimental above 60 FPS/)
+  assert.match(html, /<option value="120" selected>120<\/option>/)
+})
 
 test('N01/N04 keyboard saves keep the selector mounted and unlock Play on success and rejection', async () => {
   const s = fixture()

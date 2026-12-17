@@ -570,7 +570,6 @@ export const friendlyDescriptions: Record<string, string> = {
   hdr_brightness: 'Overall brightness of the picture in HDR.',
   hdr_paper_white: 'Brightness of the HUD, menus and overlays in HDR.',
   resolution: '',
-  frame_rate: '',
   upscaler: '',
   upscaler_mode: 'Auto selects Quality on Series S and Performance on Series X.',
   ray_reconstruction: 'Uses DLSS to reduce noise in reflections and lighting.',
@@ -652,13 +651,6 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   display_mode: [
     { value: 'default', label: 'Borderless', matches: ['default', 'borderless'] },
     { value: 'windowed', label: 'Windowed' },
-  ],
-  frame_rate: [
-    { value: 'default', label: 'Auto' },
-    { value: '20', label: '20' },
-    { value: '30', label: '30' },
-    { value: '40', label: '40' },
-    { value: '60', label: '60' },
   ],
   perf_alerts: [
     { value: 'auto', label: 'Auto', matches: ['default', 'auto'] },

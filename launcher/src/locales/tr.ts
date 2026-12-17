@@ -418,6 +418,7 @@ export default {
   "Back": "Geri",
   "Balanced": "Dengeli",
   "Base": "Arka plan",
+  "Base FPS before frame generation. Caps above 60 FPS are experimental and may affect game physics.": "Kare üretiminden önceki temel FPS. 60 FPS üzerindeki sınırlar deneyseldir ve oyun fiziğini etkileyebilir.",
   "Bind Escape key": "Escape tuşunu ata",
   "Bindings": "Tuş atamaları",
   "Blue": "Mavi",

@@ -418,6 +418,7 @@ export default {
   "Back": "رجوع",
   "Balanced": "متوازن",
   "Base": "الخلفية الأساسية",
+  "Base FPS before frame generation. Caps above 60 FPS are experimental and may affect game physics.": "معدل الإطارات الأساسي قبل توليد الإطارات. الحدود التي تتجاوز 60 إطارًا في الثانية تجريبية وقد تؤثر في فيزياء اللعبة.",
   "Bind Escape key": "تعيين مفتاح Escape",
   "Bindings": "تعيينات الأزرار",
   "Blue": "أزرق",

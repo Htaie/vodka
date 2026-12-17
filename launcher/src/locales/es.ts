@@ -418,6 +418,7 @@ export default {
   "Back": "Atrás",
   "Balanced": "Equilibrado",
   "Base": "Base",
+  "Base FPS before frame generation. Caps above 60 FPS are experimental and may affect game physics.": "FPS base antes de la generación de fotogramas. Los límites superiores a 60 FPS son experimentales y pueden afectar a la física del juego.",
   "Bind Escape key": "Asignar la tecla Escape",
   "Bindings": "Asignaciones",
   "Blue": "Azul",

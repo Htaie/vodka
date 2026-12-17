@@ -21,9 +21,12 @@ export function runnerBlocked(): boolean {
   return !!state.setupBusy || isBusyProcess() || state.stopping || state.runtimeBusy || state.updateInstalling || !!state.boot?.platform?.importPath
 }
 
-function selectField(id: string, label: string, value: string, choices: string[]): string {
+function selectField(id: string, label: string, value: string, choices: string[], hint?: string): string {
   return `<div class="setting-row" data-row-key="runner-${id}">
-    <div class="setting-info"><label class="setting-label" for="runner-${id}">${tx(label)}</label></div>
+    <div class="setting-info">
+      <label class="setting-label" for="runner-${id}">${tx(label)}</label>
+      ${hint ? `<p class="setting-desc">${tx(hint)}</p>` : ''}
+    </div>
     <div class="setting-control-cell"><div class="select-wrap">
       <select id="runner-${id}" class="select-native" data-runner-field="${id}"${runnerBlocked() ? ' disabled' : ''}>
         ${choices.map(option => `<option value="${esc(option)}"${option === value ? ' selected' : ''}>${esc(
@@ -41,7 +44,8 @@ export function renderPins(): string {
     <p class="setting-desc">${tx('Overrides lock the corresponding F10 controls. Choose Inherit to use the environment or game settings.')}</p>
     ${pinKeys.map(id => {
       const def = state.definitions.get(id)
-      return def ? selectField(id, def.label, options.pins[id] ?? '', ['', ...def.choices]) : ''
+      return def ? selectField(id, def.label, options.pins[id] ?? '', ['', ...def.choices],
+        id === 'frame_rate' ? def.description : undefined) : ''
     }).join('')}
   </details>`
 }

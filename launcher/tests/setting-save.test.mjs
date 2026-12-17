@@ -3,14 +3,14 @@ import { createContext, Script } from 'node:vm'
 import test from 'node:test'
 import ts from 'typescript'
 import { launcherScript, statements } from './launcher-source.mjs'
-import { fovSlider, friendlyDescriptions, hdrSliderFields, percentageKeys, segmentedTitleControls, titleSwitchOff } from '../src/controls.ts'
+import { fovSlider, friendlyDescriptions, hdrSliderFields, isBinarySwitchDef, percentageKeys, segmentedTitleControls, titleSwitchOff } from '../src/controls.ts'
 import { vendor } from '../src/runtimePlan.ts'
 
 // Evaluate the real launcher handlers without booting Tauri (same pattern as rollback.test.mjs).
 const names = [
   'saveTitleSetting', 'formatChoiceLabel', 'settingValue', 'frameGenerationOptions', 'isNvidiaGpu', 'isIntelGpu', 'neuralRenderingGpu',
   'generatorSelect', 'detectHardware', 'compactGpuName', 'getFieldDimState', 'presetOverrides', 'renderQuickGraphicsInner', 'renderTitleSettingRow', 'refreshSettings',
-  'formatSliderReadout',
+  'formatSliderReadout', 'frameRateSelect',
 ]
 const variables = ['TITLE_CASE']
 const launcherState = statements.find(node => ts.isClassDeclaration(node) && node.name.text === 'LauncherState')
@@ -68,6 +68,31 @@ function detecting(tab, saved) {
   app.done = app.detectHardware()
   return app
 }
+
+test('Play and Settings use the runtime frame caps and save base FPS independently of FG', async () => {
+  const app = detecting('Play', { frame_rate: '60', frame_generation: '4x' })
+  app.probe.resolve(nvidia)
+  await app.done
+  app.definitions.set('frame_rate', {
+    key: 'frame_rate', label: 'FPS cap', description: 'Experimental above 60 FPS', choices: ['60', '120', '240'],
+  })
+  app.saveTitleSetting('frame_rate', '120')
+  assert.deepEqual(app.batch, { frame_rate: '120' })
+  assert.equal(app.settingValue('frame_generation'), '4x')
+  Object.assign(app, { isBinarySwitchDef, friendlyDescriptions })
+  for (const html of [app.renderQuickGraphicsInner(), app.renderTitleSettingRow(app.definitions.get('frame_rate'))]) {
+    assert.match(html, /Experimental above 60 FPS/)
+    assert.match(html, /<option value="120" selected>120<\/option>/)
+    assert.match(html, /<option value="240">240<\/option>/)
+    assert.doesNotMatch(html, /<option value="90">/)
+  }
+  app.saveTitleSetting('frame_rate', 'default')
+  assert.deepEqual(app.batch, { frame_rate: 'default' })
+  assert.match(app.renderQuickGraphicsInner(), /<option value="default" selected>Auto<\/option>/)
+  app.config.linux = { pins: { frame_rate: '60' } }
+  assert.match(app.renderQuickGraphicsInner(), /data-setting="frame_rate" disabled>/)
+  assert.match(app.renderQuickGraphicsInner(), /<option value="60" selected>60<\/option>/)
+})
 
 test('Play and Settings wait for GPU detection before accepting Auto or reset, then save once', async () => {
   for (const [tab, gpu, amount] of [['Play', amd, '3x'], ['Settings', intel, '4x']]) {

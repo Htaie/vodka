@@ -8,6 +8,7 @@ import {
   displayChoice,
   el,
   formatBytes,
+  formatChoiceLabel,
   formatDuration,
   frameGenerationOptions,
   getFieldDimState,
@@ -206,10 +207,21 @@ function generatorSelect(disabled: boolean): string {
   </div>`
 }
 
+function frameRateSelect(choices: string[], disabled: boolean): string {
+  const current = settingValue('frame_rate')
+  return `<div class="select-wrap">
+    <select class="select-native" id="quick-frame-rate" aria-label="${tx('FPS cap')}" data-setting="frame_rate"${disabled ? ' disabled' : ''}>
+      ${['default', ...choices].map(value =>
+        `<option value="${esc(value)}"${current === value ? ' selected' : ''}>${esc(formatChoiceLabel(value))}</option>`).join('')}
+    </select><span class="select-chevron">${icons.chevron}</span>
+  </div>`
+}
+
 function renderQuickGraphicsInner(): string {
   const up = settingValue('upscaler')
   const fg = settingValue('frame_generation')
   const gen = settingValue('frame_generator')
+  const rate = state.definitions.get('frame_rate')
   const generatorDisabled = getFieldDimState('frame_generator').disabled
   const preset = renderPresetRow()
   const pins = state.config.linux?.pins
@@ -243,7 +255,8 @@ function renderQuickGraphicsInner(): string {
     ${row(t('Frame generation'), pins?.frame_generation ? pinned : '',
       renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) + generatorSelect(generatorDisabled),
       wantsXessFg ? runtimeNote('xess') : runtimeNote('dlss'))}
-    ${row(t('FPS cap'), pins?.frame_rate ? pinned : '', renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate))}
+    ${rate ? row(t('FPS cap'), pins?.frame_rate ? pinned : t(rate.description),
+      frameRateSelect(rate.choices, !!pins?.frame_rate)) : ''}
   </div>`
 }
 

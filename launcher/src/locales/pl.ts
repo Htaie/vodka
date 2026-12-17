@@ -418,6 +418,7 @@ export default {
   "Back": "Wstecz",
   "Balanced": "Zrównoważony",
   "Base": "Tło",
+  "Base FPS before frame generation. Caps above 60 FPS are experimental and may affect game physics.": "Bazowa liczba klatek na sekundę przed generowaniem klatek. Limity powyżej 60 FPS są eksperymentalne i mogą wpływać na fizykę gry.",
   "Bind Escape key": "Przypisz klawisz Escape",
   "Bindings": "Przypisania",
   "Blue": "Niebieski",
