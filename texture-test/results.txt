@@ -1,0 +1,32 @@
+VODKA | 64 x 64 RGBA8 | SW_64KB_S | CPU simulation of retained copies
+A missing input has no known bytes. No assumed fallback colour.
+
+6a4f304 | test result: FAILED. 0 passed; 1 failed
+2D    | buffer  65536 B | read 1..2 | fresh  1/6  | copies 5
+      | mip           1   2   3   4   5   6
+      | slice 0       N   R   R   R   -   R
+      | valid  5/6  | bytes  5444/5460  | whole false | indexed false
+      | short, nonzero offset and shifted controls all read 1..2
+array | buffer 131072 B | read 1..2 | fresh  2/12 | copies 10
+      | mip           1   2   3   4   5   6
+      | slice 0       N   R   R   R   R   R
+      | slice 1       N   -   -   -   -   -
+      | valid  7/12 | bytes  9556/10920 | whole false | indexed false
+      | short, nonzero offset and shifted controls all read 1..2
+
+d6b787b | test result: ok. 1 passed; 0 failed
+2D    | buffer  65536 B | read 1..7 | fresh  6/6  | copies 0
+      | mip           1   2   3   4   5   6
+      | slice 0       N   N   N   N   N   N
+      | valid  6/6  | bytes  5460/5460  | whole true | indexed true
+      | short, nonzero offset and shifted controls all read 1..2
+array | buffer 131072 B | read 1..7 | fresh 12/12 | copies 0
+      | mip           1   2   3   4   5   6
+      | slice 0       N   N   N   N   N   N
+      | slice 1       N   N   N   N   N   N
+      | valid 12/12 | bytes 10920/10920 | whole true | indexed true
+      | short, nonzero offset and shifted controls all read 1..2
+
+N = checked new bytes, R = checked retained bytes, - = no source bytes.
+Fresh = detiled pieces. Valid = known subresources after replaying Copy.
+Ranges are half-open. The requested base is mip 1, so mip 0 is excluded.
