@@ -88,9 +88,9 @@ const CAP_SHARE: f32 = 0.95;
 const CAP_IMPAIRED: f32 = 0.90;
 /// Frames a second under which frames without a cap suffer.
 pub const UNCAPPED_IMPAIRED: f32 = 45.0;
-/// The highest cap F10's `Frame-rate cap` offers (`larp_game` settings'
-/// `frame_rate` choices): at it, raising the cap is no advice.
-pub const HIGHEST_CAP: u32 = 60;
+/// Highest cap offered in F10. Only suggest raising it within the original range.
+pub const HIGHEST_CAP: u32 = 240;
+const HIGHEST_STANDARD_CAP: u32 = 60;
 
 /// Columns of the alert banner and of the `always` limiter bar.
 pub(super) const ALERT_COLUMNS: u16 = 84;
@@ -508,7 +508,7 @@ impl Diagnosis {
                 format!("LOW MEMORY ({:.1} GB shared GPU left) - close background apps", gb(left))
             }
             Diagnosis::CompilingShaders { left } => format!("Preparing pipelines ({left} left)"),
-            Diagnosis::FrameCap { cap } if cap >= HIGHEST_CAP => {
+            Diagnosis::FrameCap { cap } if cap >= HIGHEST_STANDARD_CAP => {
                 format!("Capped at {cap} FPS (F10 -> Frame-rate cap)")
             }
             Diagnosis::FrameCap { cap } => format!("FPS cap ({cap} FPS) - raise cap in F10"),
@@ -560,6 +560,7 @@ impl Diagnosis {
             Diagnosis::LowMemory { .. } => "close background apps",
             Diagnosis::CompilingShaders { .. } => "clears by itself",
             Diagnosis::FrameCap { cap } if cap >= HIGHEST_CAP => "no higher cap in F10",
+            Diagnosis::FrameCap { cap } if cap >= HIGHEST_STANDARD_CAP => "above 60 FPS is experimental",
             Diagnosis::FrameCap { .. } => "raise the cap in F10",
             Diagnosis::GpuBound { fix: GpuFix::NeuralRendering, .. } => "turn off Neural Rendering",
             Diagnosis::GpuBound { fix: GpuFix::FrameGeneration, .. } => "enable Frame Gen",
@@ -1703,14 +1704,16 @@ mod tests {
         );
         assert_eq!(Diagnosis::CompilingShaders { left: 42 }.summary(), "Preparing pipelines (42 left)");
         assert_eq!(Diagnosis::CompilingShaders { left: 42 }.short(), "42 pipelines left");
-        // Under the highest cap F10 offers, raising it helps; at it, not.
+        // Never advise switching to an experimental cap.
         assert_eq!(Diagnosis::FrameCap { cap: 30 }.summary(), "FPS cap (30 FPS) - raise cap in F10");
         assert_eq!(Diagnosis::FrameCap { cap: 30 }.tip(), Some("raise the cap in F10"));
-        for cap in [HIGHEST_CAP, 240] {
+        for cap in [60, 90, 120, 144, 165, HIGHEST_CAP, 300] {
             let d = Diagnosis::FrameCap { cap };
             assert!(!d.summary().contains("raise") && !d.tip().unwrap().contains("raise"), "{}", d.summary());
         }
         assert_eq!(Diagnosis::FrameCap { cap: 60 }.summary(), "Capped at 60 FPS (F10 -> Frame-rate cap)");
+        assert_eq!(Diagnosis::FrameCap { cap: 120 }.tip(), Some("above 60 FPS is experimental"));
+        assert_eq!(Diagnosis::FrameCap { cap: 240 }.tip(), Some("no higher cap in F10"));
         assert_eq!(
             Diagnosis::CpuBound { busy: 54.0, frame_generation: false }.summary(),
             "CPU (GPU 54% busy) - enable Frame Gen (lower graphics won't help)"

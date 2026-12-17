@@ -532,8 +532,11 @@ pub fn load(path: PathBuf) {
     for o in &opts {
         ours(o.def.target, o.written());
         if o.def.key == "frame_rate" {
-            larp_gpu::frame::configure_fps(o.written().map(|v| v.round() as u32));
-            note_frame_cap(o.written());
+            // Without the apply hook the game clock can still advance by
+            // at least 1/60 s per frame. Defer faster pacing until applying().
+            let fps = o.written().filter(|&v| v <= 60.0);
+            larp_gpu::frame::configure_fps(fps.map(|v| v.round() as u32));
+            note_frame_cap(fps);
         }
     }
     install(path, file, opts);
@@ -1020,6 +1023,10 @@ pub unsafe fn applying(block: *mut u8) {
         }
     }
     if let Some(o) = s.opts.iter().find(|o| o.def.key == "frame_rate") {
+        // The boot block now contains the same cap the host will use.
+        if first && let Some(fps) = o.written().filter(|&v| v > 60.0) {
+            larp_gpu::frame::configure_fps(Some(fps.round() as u32));
+        }
         note_frame_cap(o.written().or(o.title));
     }
     if let Some(scale) = draw_scale {
@@ -1670,6 +1677,24 @@ mod tests {
         rate.running = parse(rate.def, "default").unwrap();
         assert_eq!(rate.written(), None);
         assert_eq!(rate.title, Some(40.0));
+    }
+
+    #[test]
+    fn frame_rate_accepts_only_listed_positive_caps_from_the_file() {
+        let def = SETTINGS.iter().find(|d| d.key == "frame_rate").unwrap();
+        assert_eq!(def.when, When::Now);
+        assert_eq!(def.target.layer_default(), None);
+        for fps in [20, 30, 40, 60, 90, 120, 144, 165, 240] {
+            let file = file::File::parse(&format!("[picture]\nframe_rate = {fps}\n"));
+            let mut opts = options(Path::new("settings.ini"), &file);
+            let rate = opts.iter_mut().find(|o| o.def.key == "frame_rate").unwrap();
+            rate.env = None;
+            assert_eq!(rate.written(), Some(f64::from(fps)));
+            assert_eq!(rate.text(rate.running), fps.to_string());
+        }
+        for invalid in ["0", "off", "unlimited", "45", "241"] {
+            assert_eq!(parse(def, invalid), None, "{invalid}");
+        }
     }
 
     #[test]

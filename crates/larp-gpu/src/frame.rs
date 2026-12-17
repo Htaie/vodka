@@ -104,14 +104,22 @@ pub fn restore_title_fps(fps: Option<u32>) {
 }
 
 impl FrameClock {
+    fn cap_interval(fps: u32) -> Duration {
+        let fps = u64::from(fps);
+        if fps > 60 {
+            // Round up so the clock never ticks faster than the selected rate.
+            return Duration::from_nanos(1_000_000_000u64.div_ceil(fps));
+        }
+        Duration::from_micros((1_000_000 + fps / 2) / fps)
+    }
+
     fn apply(&mut self, configured: Option<u32>, title: Option<u32>, frame: u64) {
         self.configured_fps = configured;
         let Some(fps) = configured.or(title).filter(|&f| f > 0) else {
             self.live = None;
             return;
         };
-        let us = (1_000_000u64 + u64::from(fps) / 2) / u64::from(fps);
-        let interval = Duration::from_micros(us);
+        let interval = Self::cap_interval(fps);
         // The title reads the previous value just before committing the
         // changed settings block. Absorb stale requests for four frames (#219).
         self.live = Some((interval, frame.saturating_add(4)));
@@ -131,10 +139,13 @@ impl FrameClock {
         }
         // Adapted from @Anon0ne's #1073. Series S can request 60 Hz for a
         // configured 40 FPS at boot and on later display commits (#1023).
-        match asked_us {
-            16_667 if self.configured_fps == Some(40) => Duration::from_micros(25_000),
-            0 => SIXTIETH,
-            us => Duration::from_micros(u64::from(us)),
+        match (asked_us, self.configured_fps) {
+            (16_667, Some(40)) => Duration::from_micros(25_000),
+            // As reported by @JiaTonyL33t in #661, the title also requests
+            // 60 Hz with a higher cap. Preserve all other title intervals.
+            (16_667, Some(fps)) if fps > 60 => Self::cap_interval(fps),
+            (0, _) => SIXTIETH,
+            (us, _) => Duration::from_micros(u64::from(us)),
         }
     }
 }
@@ -421,6 +432,43 @@ mod tests {
         clock.apply(Some(30), None, 100);
         assert_eq!(clock.effective_interval_us(16_667, 104), Duration::from_micros(33_333));
         assert_eq!(clock.effective_interval_us(25_000, 105), Duration::from_millis(25));
+    }
+
+    #[test]
+    fn higher_caps_correct_only_the_titles_60_hz_request() {
+        for fps in [61, 90, 120, 144, 165, 240, 1000] {
+            let clock = FrameClock { configured_fps: Some(fps), ..Default::default() };
+            let interval = clock.effective_interval_us(16_667, 0);
+            assert!(interval < SIXTIETH);
+            assert!(interval * fps >= Duration::from_secs(1));
+            assert!((interval - Duration::from_nanos(1)) * fps < Duration::from_secs(1));
+            assert_eq!(clock.effective_interval_us(16_667, 900), interval);
+            assert_eq!(clock.effective_interval_us(0, 900), SIXTIETH);
+            for us in [8_333, 16_666, 20_000, 25_000, 33_333, 50_000] {
+                assert_eq!(clock.effective_interval_us(us, 900), Duration::from_micros(u64::from(us)));
+            }
+        }
+    }
+
+    #[test]
+    fn live_120_survives_60_hz_commits_and_clears_on_reset() {
+        let mut clock = FrameClock::default();
+        let target = Duration::from_nanos(8_333_334);
+        clock.apply(Some(120), None, 100);
+        assert_eq!(clock.timer.as_ref().unwrap().interval, target);
+        assert_eq!(clock.effective_interval_us(33_333, 104), target);
+        assert_eq!(clock.effective_interval_us(33_333, 105), Duration::from_micros(33_333));
+        assert_eq!(clock.effective_interval_us(16_667, 105), target);
+        clock.apply(Some(60), None, 106);
+        assert_eq!(clock.effective_interval_us(8_333, 106), SIXTIETH);
+        assert_eq!(clock.effective_interval_us(16_667, 111), SIXTIETH);
+        clock.apply(Some(120), None, 112);
+        clock.apply(None, Some(30), 113);
+        assert_eq!(clock.effective_interval_us(16_667, 113), Duration::from_micros(33_333));
+        assert_eq!(clock.effective_interval_us(16_667, 118), SIXTIETH);
+        clock.apply(Some(120), None, 119);
+        clock.apply(Some(40), None, 120);
+        assert_eq!(clock.effective_interval_us(16_667, 125), Duration::from_millis(25));
     }
 
     #[test]
