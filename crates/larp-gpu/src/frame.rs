@@ -114,9 +114,17 @@ impl FrameClock {
     }
 
     fn apply(&mut self, configured: Option<u32>, title: Option<u32>, frame: u64) {
+        let previous = self.configured_fps;
         self.configured_fps = configured;
         let Some(fps) = configured.or(title).filter(|&f| f > 0) else {
             self.live = None;
+            // With no title rate to write back, a reset may never trigger
+            // SetFrameIntervalX. Do not leave a faster host timer running.
+            if previous.is_some_and(|fps| fps > 60)
+                && self.timer.as_ref().is_some_and(|c| c.interval < SIXTIETH)
+            {
+                self.restart(SIXTIETH);
+            }
             return;
         };
         let interval = Self::cap_interval(fps);
@@ -469,6 +477,27 @@ mod tests {
         clock.apply(Some(120), None, 119);
         clock.apply(Some(40), None, 120);
         assert_eq!(clock.effective_interval_us(16_667, 125), Duration::from_millis(25));
+    }
+
+    #[test]
+    fn clearing_a_fast_cap_without_a_title_rate_stops_the_fast_timer() {
+        let mut idle = FrameClock { configured_fps: Some(120), ..Default::default() };
+        idle.apply(None, None, 100);
+        assert!(idle.timer.is_none());
+
+        for title in [None, Some(0)] {
+            let mut clock = FrameClock::default();
+            clock.apply(Some(120), None, 100);
+            clock.apply(None, title, 110);
+            assert_eq!(clock.timer.as_ref().unwrap().interval, SIXTIETH);
+            assert_eq!(clock.effective_interval_us(33_333, 110), Duration::from_micros(33_333));
+        }
+
+        let mut clock = FrameClock::default();
+        clock.apply(Some(120), None, 100);
+        clock.restart(Duration::from_micros(33_333));
+        clock.apply(None, None, 110);
+        assert_eq!(clock.timer.as_ref().unwrap().interval, Duration::from_micros(33_333));
     }
 
     #[test]
