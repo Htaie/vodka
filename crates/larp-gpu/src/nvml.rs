@@ -153,23 +153,26 @@ fn power_watts(status: i32, mw: u32) -> Option<f32> {
     (status == 0 && mw != 0 && mw != u32::MAX).then_some(mw as f32 * 0.001)
 }
 
-/// Only called on the panel worker. Keep the module and device on that
-/// thread, never wait on a driver query in the present path.
-pub(crate) fn worker_watts(host: &crate::host::Host) -> Option<f32> {
-    thread_local! {
-        static PROBE: std::cell::OnceCell<Option<(LUID, Telemetry)>> = const { std::cell::OnceCell::new() };
-    }
-    // SAFETY: the host owns this D3D12 device for the call.
-    let luid = unsafe { host.device.GetAdapterLuid() };
-    PROBE.with(|probe| {
-        let (id, telemetry) = probe
-            .get_or_init(|| Some((luid, Telemetry::new(&host.device)?)))
-            .as_ref()?;
-        if *id != luid {
-            return None;
+/// Owned by the panel worker. Avoid running NVML shutdown and FreeLibrary
+/// from a thread-local destructor. Retry a failed probe on the next F9
+/// session or adapter change, not on every refresh.
+#[derive(Default)]
+pub(crate) struct PowerProbe {
+    key: Option<(u32, LUID)>,
+    telemetry: Option<Telemetry>,
+}
+
+impl PowerProbe {
+    pub(crate) fn watts(&mut self, session: u32, host: &crate::host::Host) -> Option<f32> {
+        // SAFETY: the host owns this D3D12 device for the call.
+        let luid = unsafe { host.device.GetAdapterLuid() };
+        if self.key != Some((session, luid)) {
+            self.telemetry = None;
+            self.telemetry = Telemetry::new(&host.device);
+            self.key = Some((session, luid));
         }
-        telemetry.watts()
-    })
+        self.telemetry.as_ref()?.watts()
+    }
 }
 
 #[cfg(test)]

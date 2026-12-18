@@ -510,6 +510,7 @@ mod sampler {
 
     fn draw_panels() {
         let mut panel = None;
+        let mut power = crate::nvml::PowerProbe::default();
         loop {
             let (session, output, figures) = {
                 let work = WORK.lock().unwrap_or_else(|e| e.into_inner());
@@ -519,7 +520,9 @@ mod sampler {
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 if let Some(figures) = &figures {
-                    panel = Some((session, figures.panel(crate::host::host())));
+                    let host = crate::host::host();
+                    let watts = host.and_then(|h| power.watts(session, h));
+                    panel = Some((session, figures.panel(host, watts)));
                 }
                 let (made_for, panel) = panel.as_ref()?;
                 if *made_for != session {
@@ -591,7 +594,7 @@ mod sampler {
         if start_worker() {
             stage(s);
         } else {
-            super::super::show_in_corner(s.panel(crate::host::host()));
+            super::super::show_in_corner(s.panel(crate::host::host(), None));
         }
     }
 
@@ -756,7 +759,7 @@ mod sampler {
     }
 
     impl Sampler {
-        fn panel(&self, host: Option<&crate::host::Host>) -> Panel {
+        fn panel(&self, host: Option<&crate::host::Host>, watts: Option<f32>) -> Panel {
             // The title's frames: the last second's rate, large, and its
             // frame time; separately, what the swap chain was given
             // while frame generation runs.
@@ -826,8 +829,7 @@ mod sampler {
             if let Some(d) = limiter.filter(|d| !simple || d.is_memory()) {
                 limiter_rows(&mut rows, &d);
             }
-            // Never call a vendor driver on the synchronous fallback path.
-            if off_present() && let Some(watts) = host.and_then(crate::nvml::worker_watts) {
+            if let Some(watts) = watts {
                 rows.push(line("GPU power", format!("{watts:.0} W"), Tone::Value));
             }
             let groups = host.and_then(|h| h.video_memory_groups());
@@ -994,6 +996,18 @@ mod sampler {
         }
 
         #[test]
+        fn power_row_requires_a_worker_sample() {
+            let s = Sampler::new(Size::Simple as u32, Instant::now());
+            let power = |watts| {
+                s.panel(None, watts).rows.into_iter().find_map(|r| {
+                    (r.spans.first()?.text == "GPU power").then(|| r.spans[1].text.clone())
+                })
+            };
+            assert_eq!(power(None), None);
+            assert_eq!(power(Some(173.25)).as_deref(), Some("173 W"));
+        }
+
+        #[test]
         fn headline_uses_a_second_even_when_the_graph_holds_less() {
             let mut s = Sampler::new(Size::Simple as u32, Instant::now());
             // A 100 ms outlier immediately before the window must stay out.
@@ -1001,7 +1015,7 @@ mod sampler {
             s.minute.extend([10.0; 40]);
             s.minute.extend([5.0; 120]);
             s.times.extend([5.0; GRAPH]);
-            let panel = s.panel(None);
+            let panel = s.panel(None, None);
             let head = &panel.rows.iter().find(|r| r.band == Band::Head).unwrap().spans;
             assert_eq!(head[0].text, "160");
             assert_eq!(head.last().unwrap().text, "6.2 ms");
@@ -1009,7 +1023,7 @@ mod sampler {
             // At startup only the available intervals contribute.
             s.minute = VecDeque::from([20.0, 30.0]);
             s.times.clone_from(&s.minute);
-            let panel = s.panel(None);
+            let panel = s.panel(None, None);
             assert_eq!(panel.rows.iter().find(|r| r.band == Band::Head).unwrap().spans[0].text, "40");
         }
 
