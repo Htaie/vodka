@@ -560,7 +560,8 @@ impl Diagnosis {
             Diagnosis::LowMemory { .. } => "close background apps",
             Diagnosis::CompilingShaders { .. } => "clears by itself",
             Diagnosis::FrameCap { cap } if cap >= HIGHEST_CAP => "no higher cap in F10",
-            Diagnosis::FrameCap { cap } if cap >= HIGHEST_STANDARD_CAP => "above 60 FPS is experimental",
+            Diagnosis::FrameCap { cap } if cap > HIGHEST_STANDARD_CAP => "above 60 FPS is experimental",
+            Diagnosis::FrameCap { cap: HIGHEST_STANDARD_CAP } => "highest standard cap in F10",
             Diagnosis::FrameCap { .. } => "raise the cap in F10",
             Diagnosis::GpuBound { fix: GpuFix::NeuralRendering, .. } => "turn off Neural Rendering",
             Diagnosis::GpuBound { fix: GpuFix::FrameGeneration, .. } => "enable Frame Gen",
@@ -1712,6 +1713,8 @@ mod tests {
             assert!(!d.summary().contains("raise") && !d.tip().unwrap().contains("raise"), "{}", d.summary());
         }
         assert_eq!(Diagnosis::FrameCap { cap: 60 }.summary(), "Capped at 60 FPS (F10 -> Frame-rate cap)");
+        assert_eq!(Diagnosis::FrameCap { cap: 60 }.tip(), Some("highest standard cap in F10"));
+        assert_eq!(Diagnosis::FrameCap { cap: 90 }.tip(), Some("above 60 FPS is experimental"));
         assert_eq!(Diagnosis::FrameCap { cap: 120 }.tip(), Some("above 60 FPS is experimental"));
         assert_eq!(Diagnosis::FrameCap { cap: 240 }.tip(), Some("no higher cap in F10"));
         assert_eq!(
